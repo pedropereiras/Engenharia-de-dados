@@ -1,0 +1,35 @@
+# Segredos — nunca versionar
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# Ambientes virtuais
+.venv/
+venv/
+env/
+
+# Artefatos gerados pelo pipeline (README §3.1: entrada/saída não são versionados)
+*.db
+*.db-wal
+*.db-shm
+dados/entrada/*
+dados/saida/*
+notebook/saidas/*
+!dados/**/.gitkeep
+!notebook/saidas/.gitkeep
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Editores e sistema
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

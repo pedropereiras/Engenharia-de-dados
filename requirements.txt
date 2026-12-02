@@ -1,0 +1,22 @@
+
+pandas>=3.0,<4
+numpy>=2.5,<3
+openpyxl>=3.1,<4          # leitura do .xlsx de entrada
+python-dotenv>=1.2,<2     # leitura do .env
+SQLAlchemy>=2.1,<3        # carga no Neon (Postgres)
+
+pymongo>=4.18,<5          # MongoDB Atlas   (python src/carregar_mongodb.py)
+psycopg[binary]>=3.2,<4    # driver v3 do Neon (python carregar_neon.py)
+
+jupyter
+ipykernel
+nbformat
+nbclient
+nbconvert
+
+matplotlib>=3.11,<4
+plotly>=6,<8
+seaborn>=0.13,<1
+scipy>=1.18,<2
+
+mcp>=2,<3
