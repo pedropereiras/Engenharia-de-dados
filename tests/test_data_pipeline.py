@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -256,6 +257,51 @@ class PersistenceTests(unittest.TestCase):
         self.assertTrue(Config.MONGO_BANCO)
         self.assertTrue(Config.MONGO_COLECAO)
 
+    def test_mongodb_receives_raw_source_rows(self):
+        """O MongoDB deve receber os dados brutos, sem tratamento."""
+        from src.carregar_mongodb import ExportadorMongoDB
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            csv_path = Path(temp_dir) / "source.csv"
+            csv_path.write_text(
+                ";".join((*COLUNAS_ORIGEM, "OBS"))
+                + "\n"
+                + "2026;1;I;RECIFE ANTIGO;RECIFE ANTIGO;EMERSON MELO/77.110-0;"
+                + "1;REC1001;2026-01-29;;;;ANA CAROLINA;;;16;\n",
+                encoding="utf-8",
+            )
+            documentos = ExportadorMongoDB(arquivo=csv_path).preparar_documentos()
+
+        self.assertEqual(len(documentos), 1)
+        registro = documentos[0]
+        self.assertEqual(list(registro), Config.COLUNAS_PADRAO)
+        # bruto: datas e números como texto, matrícula junto, DS em romano
+        self.assertEqual(registro["dt_coleta"], "2026-01-29")
+        self.assertEqual(registro["n_ovos"], "16")
+        self.assertEqual(registro["agente_matricula"], "EMERSON MELO/77.110-0")
+        self.assertEqual(registro["ds"], "I")
+        self.assertNotIn("agente", registro)
+        self.assertNotIn("matricula", registro)
+
+    def test_mongodb_script_imports_when_run_directly(self):
+        script = ROOT_DIR / "src" / "carregar_mongodb.py"
+        code = (
+            "import runpy, sys; from pathlib import Path; "
+            "script = Path(sys.argv[1]).resolve(); root = script.parent.parent; "
+            "sys.path[:] = [entry for entry in sys.path "
+            "if Path(entry or '.').resolve() != root]; "
+            "sys.path.insert(0, str(script.parent)); "
+            "runpy.run_path(str(script), run_name='test_import')"
+        )
+
+        subprocess.run(
+            [sys.executable, "-c", code, str(script)],
+            cwd=ROOT_DIR,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
     def test_neon_urls_use_declared_psycopg_v3_driver(self):
         url = _url_psycopg(
             "postgresql://user:password@localhost/ovitrampas?sslmode=require"
@@ -283,6 +329,14 @@ class PersistenceTests(unittest.TestCase):
         self.assertTrue(
             all("CREATE TABLE IF NOT EXISTS" in command for command in DDL_NEON)
         )
+
+    def test_neon_receives_treated_star_schema_tables(self):
+        """O Neon deve receber as tabelas tratadas (modelo dimensional)."""
+        from src.load_neon import TABELAS_NEON
+
+        tabelas_tratadas = Transformador(dataframe_de_teste()).executar()
+
+        self.assertEqual(set(TABELAS_NEON), set(tabelas_tratadas))
 
 
 if __name__ == "__main__":

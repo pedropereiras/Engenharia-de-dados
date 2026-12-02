@@ -4,7 +4,7 @@
 
 📦 Repositório: [github.com/pedropereiras/Engenharia-de-dados---Ovitrampas](https://github.com/pedropereiras/Engenharia-de-dados---Ovitrampas)
 
-Pipeline ETL que **extrai, trata e carrega os dados do monitoramento de ovitrampas (armadilhas de dengue) do Recife em 2026** — 31.455 registros de 12 ciclos — em **SQLite**, com carga opcional para **MongoDB Atlas** e **Neon (Postgres)**. Como produtos da pipeline há uma **camada analítica** pronta para BI, dois **notebooks** de análise, exportação **CSV** e um **servidor MCP** que expõe o banco como tools de consulta.
+Pipeline ETL que **extrai, trata e carrega os dados do monitoramento de ovitrampas (armadilhas de dengue) do Recife em 2026** — 31.455 registros de 12 ciclos — em **SQLite**, com carga opcional para **MongoDB Atlas** (dado bruto) e **Neon (Postgres)** (dado tratado). Como produtos da pipeline há uma **camada analítica** pronta para BI, dois **notebooks** de análise, exportação **CSV** e um **servidor MCP** que expõe o banco como tools de consulta.
 
 Sumário: [1. O caminho do dado](#1-o-caminho-do-dado) · [2. Fonte de dados](#2-fonte-de-dados) · [3. Etapas da pipeline](#3-etapas-da-pipeline) · [4. O código](#4-o-código) · [5. Bancos de dados](#5-bancos-de-dados) · [6. Frameworks](#6-frameworks-e-bibliotecas) · [7. Produtos](#7-produtos-obtidos) · [8. Como executar](#8-como-executar) · [9. Modelo dimensional](#9-modelo-dimensional) · [10. Qualidade dos dados](#10-qualidade-dos-dados--pontos-conhecidos) · [11. Segurança](#11-segurança-do-repositório)
 
@@ -32,8 +32,8 @@ PRODUTOS ──┬── dados/saida/ovitrampas_limpo.csv ....... Excel / Power 
            ├── notebook de limpeza (didático) ......... demonstração das etapas
            ├── notebook analítico (KPIs, mapas) ....... análise e estatística
            ├── servidor MCP (servidor_mcp.py) ......... consulta por tools
-           ├── MongoDB Atlas — opcional ............... src/carregar_mongodb.py
-           └── Neon Postgres — opcional ............... carregar_neon.py
+           ├── MongoDB Atlas — opcional (dado bruto) .. src/carregar_mongodb.py
+           └── Neon Postgres — opcional (dado tratado)  carregar_neon.py
 ```
 
 > **Nota sobre a origem:** o dado chega como **arquivo público** exportado do
@@ -161,10 +161,10 @@ no Excel em português). É o mesmo dado do SQLite, apenas desnormalizado.
 │   ├── load.py              # carga no SQLite (com reconciliação de chaves)
 │   ├── pipeline.py          # orquestra a execução completa
 │   ├── ingestao.py          # camada analítica: agg_*/kpi_* recalculados
-│   ├── load_neon.py         # carga das tabelas no Neon (Postgres)
-│   ├── carregar_mongodb.py  # carga opcional no MongoDB Atlas
+│   ├── load_neon.py         # carga das tabelas tratadas no Neon (Postgres)
+│   ├── carregar_mongodb.py  # carga opcional (dado bruto) no MongoDB Atlas
 │   └── exportar_csv.py      # exporta o dado tratado para CSV
-└── tests/                   # testes automatizados (28)
+└── tests/                   # testes automatizados (31)
 ```
 
 `pipeline.py` orquestra as etapas na ordem **extract → transform → load →
@@ -182,8 +182,8 @@ geográfica podem ser versionados.
 | Banco | Papel | Como é carregado |
 |---|---|---|
 | **SQLite** (`banco/ovitrampas.db`) | **Principal** — esquema estrela (6 dimensões + 1 fato) + camada analítica (3 tabelas de agregação) | `python main.py` (carga incremental em transação) |
-| **Neon / PostgreSQL** (opcional) | Réplica relacional do **esquema estrela** (7 tabelas) para consultas SQL na nuvem | `python carregar_neon.py` — cria só o que falta e insere apenas registros novos (`ON CONFLICT DO NOTHING`, lotes de 1.000, uma transação) |
-| **MongoDB Atlas** (opcional, plano M0) | Coleção única `ovitrampas.monitoramento` (~31.455 documentos) com os registros tratados | `python src/carregar_mongodb.py` — substitui a coleção por completo (idempotente); lê direto o CSV de entrada, sem depender do SQLite |
+| **Neon / PostgreSQL** (opcional) | Réplica relacional do **esquema estrela** com os dados **tratados** (7 tabelas) para consultas SQL na nuvem | `python carregar_neon.py` — cria só o que falta e insere apenas registros novos (`ON CONFLICT DO NOTHING`, lotes de 1.000, uma transação) |
+| **MongoDB Atlas** (opcional, plano M0) | Coleção única `ovitrampas.monitoramento` (~31.455 documentos) com os dados **brutos** da origem (sem tratamento) | `python src/carregar_mongodb.py` — substitui a coleção por completo (idempotente); lê direto o CSV de entrada, sem depender do SQLite |
 
 As credenciais dos dois destinos ficam **apenas** no `.env` (não versionado) —
 ver [§11 Segurança](#11-segurança-do-repositório).
@@ -289,9 +289,11 @@ ficam de fora do mapa.
 
 ### 8.4 MongoDB Atlas (opcional)
 
-Envia os registros tratados para o **MongoDB Atlas** (nuvem, plano gratuito
-M0). A carga lê `dados/entrada/ovitrampas_2026.csv` e aplica a mesma limpeza
-do pipeline — **não** precisa do SQLite.
+Envia os dados **brutos** da origem para o **MongoDB Atlas** (nuvem, plano
+gratuito M0). A carga lê `dados/entrada/ovitrampas_2026.csv` **sem aplicar
+tratamento** — datas e números ficam como texto, sem limpeza e sem modelo
+dimensional — e **não** precisa do SQLite. O tratamento é responsabilidade
+do SQLite/Neon (§8.5).
 
 **1. Instale as dependências** (uma vez):
 
@@ -324,9 +326,10 @@ python src/carregar_mongodb.py
 ```
 
 O script **substitui** a coleção `ovitrampas.monitoramento` (apaga os
-documentos antigos e insere os tratados — datas como `datetime`, numéricos
-inteiros; nomes de banco/coleta em `src/config.py`) e imprime a contagem e
-uma amostra. É seguro rodar de novo: o resultado é sempre o mesmo.
+documentos antigos e insere os **brutos**, com os valores exatamente como
+no arquivo de origem — datas e números como texto; nomes de banco/coleta em
+`src/config.py`) e imprime a contagem e uma amostra. É seguro rodar de novo:
+o resultado é sempre o mesmo.
 
 **5. Conferindo:** no Atlas, **Browse Collections → ovitrampas.monitoramento**
 (~31.455 documentos), ou a penúltima linha do terminal:
@@ -343,9 +346,9 @@ uma amostra. É seguro rodar de novo: o resultado é sempre o mesmo.
 
 ### 8.5 Neon / Postgres (opcional)
 
-Envia as **7 tabelas do esquema estrela** para um Postgres gerenciado do
-[Neon](https://neon.tech), via SQLAlchemy + psycopg v3. A carga parte do
-`banco/ovitrampas.db` gerado pelo pipeline.
+Envia os **dados tratados** — as **7 tabelas do esquema estrela** — para um
+Postgres gerenciado do [Neon](https://neon.tech), via SQLAlchemy + psycopg v3.
+A carga parte do `banco/ovitrampas.db` gerado pelo pipeline.
 
 **1. Pré-requisitos** (uma vez):
 
@@ -430,9 +433,10 @@ retornar o caminho do banco e `metricas_gerais` os totais (31.455 registros).
 python -m unittest discover -s tests
 ```
 
-**28 testes**, sem conectar em serviços externos: transformação, extração,
+**31 testes**, sem conectar em serviços externos: transformação, extração,
 carga idempotente **e incremental**, chaves estáveis, configuração dos
-destinos, **camada analítica** e **servidor MCP**. Cobrem também a garantia de
+destinos (**MongoDB com dado bruto, Neon com dado tratado**),
+**camada analítica** e **servidor MCP**. Cobrem também a garantia de
 que um segundo lote com chaves novas não desloca nem perde registros já
 carregados, a reconciliação da camada analítica com o fato e o filtro de
 somente-leitura do MCP — escrita, múltiplas instruções e `PRAGMA` precisam ser

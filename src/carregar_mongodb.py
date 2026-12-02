@@ -1,21 +1,29 @@
 import os
+import sys
 from pathlib import Path
 
 import pandas as pd
 from dotenv import load_dotenv
 from pymongo import MongoClient
 
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 if __package__:
     from .config import Config
     from .extract import Extrator
-    from .transform import Transformador
 else:
     from src.config import Config
     from src.extract import Extrator
-    from src.transform import Transformador
 
 
 class ExportadorMongoDB:
+    """Envia os dados **brutos** da origem para o MongoDB Atlas.
+
+    Diferente do SQLite e do Neon (dados tratados), o MongoDB recebe o
+    arquivo como está: colunas padronizadas pelo extrator, valores em
+    texto, sem limpeza e sem modelo dimensional.
+    """
 
     def __init__(
         self,
@@ -25,14 +33,6 @@ class ExportadorMongoDB:
         self.uri = uri
         self.arquivo = Path(arquivo)
         self.documentos: list[dict] = []
-
-    # ------------------------------------------------------------ tratamento
-
-    def tratar(self, df: pd.DataFrame) -> pd.DataFrame:
-        
-        transformador = Transformador(df)
-        transformador.executar()
-        return transformador.df.drop(columns=["agente_norm"])
 
     # --------------------------------------------------------------- conversão
 
@@ -56,6 +56,11 @@ class ExportadorMongoDB:
 
     # --------------------------------------------------------------- execução
 
+    def preparar_documentos(self) -> list[dict]:
+        """Lê a origem e monta os documentos **brutos** (sem tratamento)."""
+        df = Extrator(self.arquivo).ler()
+        return self.para_mongo(df)
+
     def executar(self) -> None:
         
         load_dotenv(Config.ROOT_DIR / ".env")
@@ -66,10 +71,8 @@ class ExportadorMongoDB:
                 "do projeto com a connection string do Atlas."
             )
 
-        bruto = Extrator(self.arquivo).ler()
-        df = self.tratar(bruto)
-        documentos = self.para_mongo(df)
-        print(f"Arquivo lido com {len(documentos)} registros.")
+        documentos = self.preparar_documentos()
+        print(f"Arquivo lido com {len(documentos)} registros brutos.")
 
         with MongoClient(uri) as cliente:
             colecao = cliente[Config.MONGO_BANCO][Config.MONGO_COLECAO]
